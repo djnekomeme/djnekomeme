@@ -1,0 +1,390 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>カントリーヒューマン 日本 - マリオ風アドベンチャー</title>
+    <style>
+        body {
+            margin: 0;
+            padding: 0;
+            background: #000;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            height: 100vh;
+            font-family: 'Arial', sans-serif;
+            overflow: hidden;
+        }
+        canvas {
+            image-rendering: pixelated;
+            border: 4px solid #fff;
+            box-shadow: 0 0 30px rgba(255, 50, 50, 0.8);
+        }
+        #ui {
+            position: absolute;
+            top: 20px;
+            left: 20px;
+            color: white;
+            font-size: 24px;
+            text-shadow: 2px 2px 4px #000;
+            pointer-events: none;
+        }
+        #title {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            color: #fff;
+            font-size: 48px;
+            text-align: center;
+            text-shadow: 4px 4px 8px #c00;
+            display: none;
+        }
+    </style>
+</head>
+<body>
+    <div id="ui">SCORE: <span id="score">00000</span>　TIME: <span id="time">300</span></div>
+    <canvas id="game" width="800" height="400"></canvas>
+    <div id="title">PRESS SPACE TO START<br><small>← → 移動　SPACE ジャンプ</small></div>
+
+    <script>
+        const canvas = document.getElementById('game');
+        const ctx = canvas.getContext('2d');
+        const scoreEl = document.getElementById('score');
+        const timeEl = document.getElementById('time');
+        const titleEl = document.getElementById('title');
+
+        let score = 0;
+        let time = 300;
+        let gameRunning = false;
+
+        // プレイヤー（カントリーヒューマン 日本）
+        const player = {
+            x: 100,
+            y: 200,
+            width: 40,
+            height: 50,
+            vx: 0,
+            vy: 0,
+            speed: 5,
+            jump: -15,
+            grounded: false,
+            facingRight: true
+        };
+
+        let keys = {};
+        let gravity = 0.8;
+        let friction = 0.85;
+
+        // プラットフォーム
+        const platforms = [
+            {x: 0, y: 350, w: 800, h: 50},     // 地面
+            {x: 250, y: 280, w: 150, h: 20},
+            {x: 500, y: 220, w: 120, h: 20},
+            {x: 650, y: 150, w: 100, h: 20},
+            {x: 100, y: 180, w: 80, h: 20},
+            {x: 400, y: 100, w: 100, h: 20},
+        ];
+
+        // コイン
+        let coins = [
+            {x: 280, y: 240, collected: false},
+            {x: 530, y: 180, collected: false},
+            {x: 680, y: 110, collected: false},
+            {x: 120, y: 140, collected: false},
+            {x: 430, y: 60, collected: false},
+        ];
+
+        // 敵（シンプルなクッパ風の「他国」）
+        let enemies = [
+            {x: 380, y: 310, vx: -2, width: 35, height: 40, alive: true},
+            {x: 620, y: 310, vx: 2, width: 35, height: 40, alive: true},
+        ];
+
+        let cameraX = 0;
+        let gameOver = false;
+        let win = false;
+
+        // キーボード
+        window.addEventListener('keydown', e => {
+            keys[e.key] = true;
+            if ((e.key === ' ' || e.key === 'Spacebar') && gameRunning && player.grounded) {
+                player.vy = player.jump;
+                player.grounded = false;
+            }
+            if (!gameRunning && (e.key === ' ' || e.key === 'Spacebar')) {
+                startGame();
+            }
+        });
+        window.addEventListener('keyup', e => keys[e.key] = false);
+
+        function drawBackground() {
+            // 空
+            ctx.fillStyle = '#5c94fc';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+            
+            // 雲
+            ctx.fillStyle = 'white';
+            ctx.fillRect(100 - cameraX * 0.3, 60, 120, 30);
+            ctx.fillRect(450 - cameraX * 0.3, 90, 100, 25);
+            ctx.fillRect(700 - cameraX * 0.3, 40, 80, 35);
+            
+            // 地面の装飾（日の丸風）
+            ctx.fillStyle = '#fff';
+            ctx.fillRect(0 - cameraX, 350, 2000, 50);
+            ctx.fillStyle = '#c00';
+            for (let i = 0; i < 15; i++) {
+                ctx.beginPath();
+                ctx.arc(80 + i * 130 - cameraX, 375, 18, 0, Math.PI * 2);
+                ctx.fill();
+            }
+        }
+
+        function drawPlayer() {
+            const px = player.x - cameraX;
+            const py = player.y;
+            
+            // 体（白いシャツ）
+            ctx.fillStyle = '#fff';
+            ctx.fillRect(px + 8, py + 15, 24, 25);
+            
+            // 赤い上着（日の丸風）
+            ctx.fillStyle = '#c00';
+            ctx.fillRect(px + 10, py + 18, 20, 10);
+            
+            // 頭
+            ctx.fillStyle = '#ffdbac';
+            ctx.beginPath();
+            ctx.arc(px + 20, py + 15, 13, 0, Math.PI * 2);
+            ctx.fill();
+            
+            // 黒髪
+            ctx.fillStyle = '#222';
+            ctx.fillRect(px + 10, py + 5, 20, 8);
+            
+            // 目
+            ctx.fillStyle = '#222';
+            ctx.fillRect(px + 14, py + 13, 4, 4);
+            ctx.fillRect(px + 24, py + 13, 4, 4);
+            
+            // 日の丸リボン
+            ctx.fillStyle = '#c00';
+            ctx.fillRect(px + 15, py + 3, 10, 4);
+            
+            // 足
+            ctx.fillStyle = '#222';
+            ctx.fillRect(px + 12, py + 38, 8, 12);
+            ctx.fillRect(px + 22, py + 38, 8, 12);
+            
+            // 腕
+            ctx.fillStyle = '#ffdbac';
+            ctx.fillRect(player.facingRight ? px + 28 : px + 4, py + 22, 8, 10);
+        }
+
+        function drawPlatform(p) {
+            ctx.fillStyle = '#2e8b57';
+            ctx.fillRect(p.x - cameraX, p.y, p.w, p.h);
+            ctx.fillStyle = '#1e5f3a';
+            ctx.fillRect(p.x - cameraX, p.y, p.w, 6);
+        }
+
+        function drawCoin(c) {
+            if (c.collected) return;
+            const cx = c.x - cameraX;
+            ctx.fillStyle = '#ff0';
+            ctx.beginPath();
+            ctx.arc(cx + 10, c.y + 10, 10, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.fillStyle = '#c90';
+            ctx.font = 'bold 14px Arial';
+            ctx.textAlign = 'center';
+            ctx.fillText('¥', cx + 10, c.y + 15);
+        }
+
+        function drawEnemy(e) {
+            if (!e.alive) return;
+            const ex = e.x - cameraX;
+            
+            // 体
+            ctx.fillStyle = '#222';
+            ctx.fillRect(ex + 5, e.y + 10, 25, 20);
+            
+            // 頭（兜風）
+            ctx.fillStyle = '#c00';
+            ctx.beginPath();
+            ctx.arc(ex + 17, e.y + 12, 12, 0, Math.PI * 2);
+            ctx.fill();
+            
+            // 目
+            ctx.fillStyle = '#0f0';
+            ctx.fillRect(ex + 12, e.y + 10, 5, 5);
+            ctx.fillRect(ex + 22, e.y + 10, 5, 5);
+        }
+
+        function update() {
+            if (!gameRunning || gameOver || win) return;
+
+            // 移動
+            player.vx = 0;
+            if (keys['ArrowLeft'] || keys['a'] || keys['A']) {
+                player.vx = -player.speed;
+                player.facingRight = false;
+            }
+            if (keys['ArrowRight'] || keys['d'] || keys['D']) {
+                player.vx = player.speed;
+                player.facingRight = true;
+            }
+
+            player.vy += gravity;
+            player.x += player.vx;
+            player.y += player.vy;
+
+            // 摩擦
+            if (player.grounded) player.vx *= friction;
+
+            // プラットフォーム衝突
+            player.grounded = false;
+            for (let p of platforms) {
+                if (
+                    player.x + player.width > p.x &&
+                    player.x < p.x + p.w &&
+                    player.y + player.height > p.y &&
+                    player.y + player.height - player.vy <= p.y
+                ) {
+                    player.y = p.y - player.height;
+                    player.vy = 0;
+                    player.grounded = true;
+                }
+            }
+
+            // 画面端
+            if (player.x < 0) player.x = 0;
+            if (player.y > 400) die();
+
+            // カメラ
+            cameraX = Math.max(0, player.x - 300);
+
+            // コイン
+            for (let c of coins) {
+                if (!c.collected &&
+                    Math.abs(player.x + 20 - c.x - 10) < 25 &&
+                    Math.abs(player.y + 25 - c.y - 10) < 30) {
+                    c.collected = true;
+                    score += 100;
+                    scoreEl.textContent = String(score).padStart(5, '0');
+                }
+            }
+
+            // 敵
+            for (let e of enemies) {
+                if (!e.alive) continue;
+                e.x += e.vx;
+
+                // 敵の簡易反転
+                if (e.x < 200 || e.x > 700) e.vx *= -1;
+
+                // プレイヤーとの衝突
+                if (
+                    player.x + player.width > e.x &&
+                    player.x < e.x + e.width &&
+                    player.y + player.height > e.y &&
+                    player.y < e.y + e.height
+                ) {
+                    // 上から踏んだ場合
+                    if (player.vy > 0 && player.y + player.height - 20 < e.y) {
+                        e.alive = false;
+                        player.vy = -12;
+                        score += 200;
+                        scoreEl.textContent = String(score).padStart(5, '0');
+                    } else {
+                        die();
+                    }
+                }
+            }
+
+            // ゴール
+            if (player.x > 950) {
+                win = true;
+                gameRunning = false;
+                alert('🎉 クリア！ 日本勝利！ SCORE: ' + score);
+            }
+
+            // タイム
+            if (frame % 60 === 0) {
+                time--;
+                timeEl.textContent = time;
+                if (time <= 0) die();
+            }
+        }
+
+        let frame = 0;
+
+        function draw() {
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            drawBackground();
+
+            // プラットフォーム描画
+            for (let p of platforms) drawPlatform(p);
+
+            // コイン
+            for (let c of coins) drawCoin(c);
+
+            // 敵
+            for (let e of enemies) drawEnemy(e);
+
+            drawPlayer();
+
+            // ゴール旗
+            ctx.fillStyle = '#fff';
+            ctx.fillRect(950 - cameraX, 200, 10, 150);
+            ctx.fillStyle = '#c00';
+            ctx.fillRect(960 - cameraX, 200, 40, 30);
+            ctx.fillStyle = '#fff';
+            ctx.font = 'bold 20px Arial';
+            ctx.fillText('🇯🇵', 965 - cameraX, 225);
+        }
+
+        function gameLoop() {
+            frame++;
+            update();
+            draw();
+            requestAnimationFrame(gameLoop);
+        }
+
+        function die() {
+            gameOver = true;
+            gameRunning = false;
+            alert('💥 ゲームオーバー… もう一度挑戦！');
+            resetGame();
+        }
+
+        function resetGame() {
+            player.x = 100;
+            player.y = 200;
+            player.vx = 0;
+            player.vy = 0;
+            cameraX = 0;
+            score = 0;
+            time = 300;
+            scoreEl.textContent = '00000';
+            timeEl.textContent = '300';
+            coins.forEach(c => c.collected = false);
+            enemies.forEach(e => { e.alive = true; e.x = e.x > 500 ? 620 : 380; });
+            gameOver = false;
+            win = false;
+            titleEl.style.display = 'block';
+        }
+
+        function startGame() {
+            gameRunning = true;
+            titleEl.style.display = 'none';
+        }
+
+        // 初期化
+        resetGame();
+        titleEl.style.display = 'block';
+        gameLoop();
+    </script>
+</body>
+</html>
